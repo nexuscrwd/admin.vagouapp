@@ -1,10 +1,9 @@
-const CACHE_NAME = 'admin-vapp-cache-v10';
+const CACHE_NAME = 'admin-vapp-cache-v11';
 
 const PRECACHE_ASSETS = [
   '/icon.svg',
   '/icon-192.png',
   '/icon-512.png',
-  '/logo.svg',
   '/logo.png',
   '/logo_light.png',
 ];

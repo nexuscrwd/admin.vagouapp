@@ -15,6 +15,30 @@ Este arquivo registra cronologicamente todas as modificações relevantes realiz
 
 ## 📜 Registros de Alterações
 
+### [2026-12-01] — 🧹 Limpeza Geral & Enxugamento Completo do App (`bol-191`)
+- **Tipo:** `[Refactor]`
+- **Motivo / Solicitação:**
+  - Auditoria integral de todos os arquivos, rotas, exports, assets e dependências para manter somente o que está efetivamente em uso, deixando o aplicativo leve, enxuto e sincronizado.
+- **Arquivos Impactados:**
+  - `/src/components/admin/AdminPushToggle.tsx` (**excluído**)
+  - `/src/assets/images/vagou_app_logo_1788375559841.jpg`, `vagou_logo_official_1788376838125.jpg`, `vagou_logo_transparent_1788375753385.jpg` (**excluídos**)
+  - `/favicon.ico`, `/public/logo.svg`, `/public/assets/aistudio/*` (**excluídos**)
+  - `/public/sw.js`
+  - `/src/services/supabaseApi.ts`
+  - `/src/services/webPushClient.ts`
+  - `/src/components/admin/AdminHeader.tsx`
+  - `/src/components/admin/AdminMasterApp.tsx`
+  - `/src/App.tsx`
+  - `/server.ts`
+  - `/CHANGELOG.md`
+- **Resumo Técnico:**
+  - **Arquivos e Assets Mortos (~4,3 MB removidos):** Excluído componente órfão `AdminPushToggle.tsx`, 3 imagens de logo não referenciadas (~1,8 MB), 9 anexos antigos em `public/assets/aistudio/` (~2,5 MB que eram copiados para `dist/`), `/favicon.ico` duplicado na raiz e `/public/logo.svg` (atualizando `PRECACHE_ASSETS` em `public/sw.js` para `v11`).
+  - **Código Morto no Frontend (~520 linhas removidas):** Removidas funções legadas sem uso `checkTriadeUserConflict` e `registerTriadeUser` em `supabaseApi.ts`, `getAdminPushStatus` e `sendTestAdminPush` em `webPushClient.ts`, e a prop morta `onOpenGateway` em `AdminHeader`/`AdminMasterApp`/`App`.
+  - **Backend Enxuto (`server.ts`, ~820 linhas removidas):** Removidos o array hardcoded `TRIADE_BULLETINS` (576 linhas), o array morto `localAdmins` e rotas obsoletas sem consumidores (`/api/admin/sync-avatars`, `/api/admin/triade-status`, `/api/admin/tables-summary`, `/api/admin/appointments/check-collision`, `/api/admin/bulletins`), preservando 100% dos contratos públicos, embeds e da Tríade v6.0 (`/api/storage/cleanup`, `/api/push/*`, `/api/public/*`).
+  - **Impacto na Tríade (`mnvapp` / `pvapp`):** Zero alteração de schema ou quebra de contrato externo.
+
+---
+
 ### [2026-11-25] — 📌 Barra Lateral Minimizada por Padrão com Expansão no Hover e Fixação (`bol-190`)
 - **Tipo:** `[Feat / Refactor]`
 - **Motivo / Solicitação:**

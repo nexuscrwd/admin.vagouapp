@@ -11,31 +11,6 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
-export async function getAdminPushStatus(): Promise<{
-  supported: boolean;
-  permission: NotificationPermission | 'unsupported';
-  subscribed: boolean;
-}> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
-    return { supported: false, permission: 'unsupported', subscribed: false };
-  }
-  try {
-    const registration = await navigator.serviceWorker.getRegistration('/sw.js');
-    const subscription = await registration?.pushManager.getSubscription();
-    return {
-      supported: true,
-      permission: Notification.permission,
-      subscribed: Boolean(subscription) && Notification.permission === 'granted',
-    };
-  } catch {
-    return {
-      supported: true,
-      permission: Notification.permission,
-      subscribed: false,
-    };
-  }
-}
-
 export async function registerAdminWebPush(
   role = 'super_admin',
   adminId?: string
@@ -93,32 +68,6 @@ export async function registerAdminWebPush(
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Erro ao ativar notificações Push.' };
-  }
-}
-
-export async function sendTestAdminPush(): Promise<{
-  success: boolean;
-  sent?: number;
-  error?: string;
-}> {
-  try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const token = sessionData.session?.access_token;
-    const res = await fetch('/api/push/test', {
-      method: 'POST',
-      cache: 'no-store',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    });
-    const json = await res.json();
-    if (!res.ok || !json.success) {
-      return { success: false, error: json.error || 'Falha ao enviar push de teste.' };
-    }
-    return { success: true, sent: json.sent };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Erro de conexão ao testar push.' };
   }
 }
 

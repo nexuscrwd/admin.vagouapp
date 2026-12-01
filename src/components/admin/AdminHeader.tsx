@@ -24,7 +24,6 @@ interface AdminHeaderProps {
   onOpenAuthModal?: (tab?: AdminAuthTab) => void;
   onLogout?: () => void;
   onNavigateScreen?: (screen: AdminScreenId) => void;
-  onOpenGateway?: () => void;
 }
 
 export const AdminHeader: React.FC<AdminHeaderProps> = ({

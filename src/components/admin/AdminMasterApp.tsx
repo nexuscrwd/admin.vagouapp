@@ -36,11 +36,7 @@ import { AdminCreateAdminModal } from './AdminCreateAdminModal';
 import { AdminPortalManager } from './AdminPortalManager';
 import { AdminCategoryModal } from './AdminCategoryModal';
 
-interface AdminMasterAppProps {
-  onOpenGateway?: () => void;
-}
-
-export const AdminMasterApp: React.FC<AdminMasterAppProps> = ({ onOpenGateway }) => {
+export const AdminMasterApp: React.FC = () => {
   const [currentScreen, setCurrentScreen] = useState<AdminScreenId>(() => {
     if (typeof window !== 'undefined') {
       const screenParam = new URLSearchParams(window.location.search).get('screen') as AdminScreenId | null;
@@ -341,7 +337,6 @@ export const AdminMasterApp: React.FC<AdminMasterAppProps> = ({ onOpenGateway })
           onOpenAuthModal={handleOpenAuthModal}
           onLogout={handleLogout}
           onNavigateScreen={setCurrentScreen}
-          onOpenGateway={onOpenGateway}
         />
 
         <main className="admvapp-main flex-1 flex flex-col min-h-0 overflow-hidden p-0 m-0 bg-slate-100/70 dark:bg-slate-950 transition-colors">
