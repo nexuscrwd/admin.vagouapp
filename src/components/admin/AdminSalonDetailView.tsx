@@ -72,7 +72,7 @@ import {
 import { SalonLogo } from '../common/SalonLogo';
 import { UserAvatar } from '../common/UserAvatar';
 import { supabase, supabaseAdmin } from '../../services/supabase';
-import { safeSupabaseClientWrite } from '../../services/supabaseApi';
+import { adminApiFetch, safeSupabaseClientWrite } from '../../services/supabaseApi';
 import { TriadeMnvClientLoginForm } from './triade-forms/TriadeMnvClientLoginForm';
 import { TriadeUserRegisterForm } from '../auth/TriadeUserRegisterForm';
 import { SalonWelcomeModal } from './SalonWelcomeModal';
@@ -305,7 +305,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
 
   const reloadFullSalonSync = async () => {
     try {
-      const resp = await fetch(`/api/admin/salons/${salon.id}/full-sync`);
+      const resp = await adminApiFetch(`/api/admin/salons/${salon.id}/full-sync`);
       if (resp.ok) {
         const json = await resp.json();
         if (json.success) {
@@ -511,7 +511,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
 
   const syncMediaItemWithBackend = async (action: 'upsert' | 'delete', item?: SalonMediaItem, mediaId?: string) => {
     try {
-      const resp = await fetch(`/api/admin/salons/${salon.id}/media`, {
+      const resp = await adminApiFetch(`/api/admin/salons/${salon.id}/media`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, item, mediaId }),
@@ -550,7 +550,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
 
   const syncServiceWithBackend = async (action: 'upsert' | 'delete', service?: SalonServiceRecord, serviceId?: string) => {
     try {
-      const resp = await fetch(`/api/admin/salons/${salon.id}/services`, {
+      const resp = await adminApiFetch(`/api/admin/salons/${salon.id}/services`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, service, serviceId }),
@@ -564,16 +564,21 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
       } else if (service) {
         const isValidUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(service.id || '');
         const resolvedId = isValidUuid ? service.id : crypto.randomUUID();
+        const primaryCover =
+          Array.isArray(service.photos) && service.photos.length > 0 && /^https?:\/\//i.test(String(service.photos[0] || ''))
+            ? service.photos[0]
+            : null;
         const payload = {
           id: resolvedId,
           salon_id: salon.id,
           name: service.name,
           category: service.category || 'Geral',
-          price: Number(service.price) || 0,
-          duration_minutes: Number(service.duration_minutes) || 30,
+          price: Math.max(0, Number(service.price) || 0),
+          duration_minutes: Math.max(5, Number(service.duration_minutes) || 30),
           description: service.description || '',
           is_active: service.is_active !== false,
-          gallery_urls: Array.isArray(service.photos) ? service.photos : [],
+          cover_image_url: primaryCover,
+          updated_at: new Date().toISOString(),
         };
         await safeSupabaseClientWrite('services', 'upsert', payload, { onConflict: 'id' });
       }
@@ -1111,7 +1116,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
     try {
       let savedViaApi = false;
       try {
-        const resp = await fetch(`/api/admin/salons/${salon.id}/branding-theme`, {
+        const resp = await adminApiFetch(`/api/admin/salons/${salon.id}/branding-theme`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(themeForm),
@@ -1285,7 +1290,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
     setIsProModalOpen(false);
 
     try {
-      const resp = await fetch(`/api/admin/salons/${salon.id}/professionals`, {
+      const resp = await adminApiFetch(`/api/admin/salons/${salon.id}/professionals`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'upsert', professional: proPayload }),
@@ -1297,24 +1302,32 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
           proPayload.id || ''
         );
         const resolvedId = isValidUuid ? proPayload.id : crypto.randomUUID();
+        const rawLvl = String(proPayload.access_level || 'professional').toLowerCase();
+        const normalizedProfLevel = ['admin', 'manager', 'professional', 'receptionist'].includes(rawLvl)
+          ? rawLvl
+          : rawLvl.includes('owner') || rawLvl.includes('master') || rawLvl.includes('admin')
+          ? 'admin'
+          : rawLvl.includes('geren') || rawLvl.includes('manag')
+          ? 'manager'
+          : rawLvl.includes('recep')
+          ? 'receptionist'
+          : 'professional';
         await safeSupabaseClientWrite(
           'professionals',
           'upsert',
           {
             id: resolvedId,
             salon_id: salon.id,
-            current_salon_id: salon.id,
-            name: proPayload.name,
-            role: proPayload.role,
-            access_level: proPayload.access_level,
+            full_name: proPayload.name,
+            role: proPayload.role || 'Profissional',
+            access_level: normalizedProfLevel,
             phone: proPayload.phone || null,
-            phone_whatsapp: proPayload.phone || null,
             email: proPayload.email || null,
-            avatar_url: proPayload.avatar_url || null,
-            commission_rate: proPayload.commission_rate,
-            product_commission_rate: proPayload.product_commission_rate,
-            is_active: proPayload.is_active,
-            status: proPayload.is_active ? 'active' : 'suspended',
+            avatar_url: proPayload.avatar_url && /^https?:\/\//i.test(proPayload.avatar_url) ? proPayload.avatar_url : null,
+            commission_rate: Number(proPayload.commission_rate) || 50,
+            product_commission_rate: Number(proPayload.product_commission_rate) || 10,
+            is_active: proPayload.is_active !== false,
+            updated_at: new Date().toISOString(),
           },
           { onConflict: 'id' }
         );
@@ -1328,7 +1341,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
     if (!confirm('Deseja realmente remover este profissional da equipe?')) return;
     setTeam((prev) => prev.filter((p) => p.id !== professionalId));
     try {
-      const resp = await fetch(`/api/admin/salons/${salon.id}/professionals`, {
+      const resp = await adminApiFetch(`/api/admin/salons/${salon.id}/professionals`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'delete', professionalId }),
@@ -1360,7 +1373,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
     };
 
     try {
-      const resp = await fetch(`/api/admin/clients/${clientId}/dependents`, {
+      const resp = await adminApiFetch(`/api/admin/clients/${clientId}/dependents`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'add', dependent: tempDep }),
@@ -1448,7 +1461,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
     );
 
     try {
-      const resp = await fetch(`/api/admin/clients/${clientId}/dependents`, {
+      const resp = await adminApiFetch(`/api/admin/clients/${clientId}/dependents`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'remove', dependentId }),
@@ -1459,7 +1472,7 @@ export const AdminSalonDetailView: React.FC<AdminSalonDetailViewProps> = ({
         await safeSupabaseClientWrite(
           'dependents',
           'update',
-          { is_unlinked: true, unlinked_at: new Date().toISOString() },
+          { is_unlinked: true, updated_at: new Date().toISOString() },
           { eqColumn: 'id', eqValue: dependentId }
         );
       } catch (err) {

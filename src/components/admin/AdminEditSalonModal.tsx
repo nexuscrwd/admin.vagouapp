@@ -38,6 +38,7 @@ import {
   subscribeCategories,
 } from '../../services/categoriesService';
 import {
+  adminApiFetch,
   formatPixKeyByType,
   detectPixKeyType,
   lookupPixKeyHolder,
@@ -159,7 +160,7 @@ export const AdminEditSalonModal: React.FC<AdminEditSalonModalProps> = ({
         pix_key: salon.pix_key || '',
       });
 
-      fetch(`/api/admin/salons/${salon.id}/full-sync`)
+      adminApiFetch(`/api/admin/salons/${salon.id}/full-sync`)
         .then((r) => (r.ok ? r.json() : null))
         .then((json) => {
           if (json?.success && Array.isArray(json.professionals)) {
@@ -267,7 +268,7 @@ export const AdminEditSalonModal: React.FC<AdminEditSalonModalProps> = ({
     setShowAddMember(false);
 
     try {
-      await fetch(`/api/admin/salons/${salon.id}/professionals`, {
+      await adminApiFetch(`/api/admin/salons/${salon.id}/professionals`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -297,7 +298,7 @@ export const AdminEditSalonModal: React.FC<AdminEditSalonModalProps> = ({
   const handleRemoveTeamMember = async (id: string) => {
     setTeamMembers((prev) => prev.filter((m) => m.id !== id));
     try {
-      await fetch(`/api/admin/salons/${salon.id}/professionals`, {
+      await adminApiFetch(`/api/admin/salons/${salon.id}/professionals`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'delete', professionalId: id }),

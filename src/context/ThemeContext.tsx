@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { supabase } from '../services/supabase';
+import { adminApiFetch } from '../services/supabaseApi';
 
 export interface AdminThemeColorTokens {
   headerBg: string;
@@ -404,7 +405,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       let apiSaved = false;
       try {
-        const resp = await fetch('/api/admin/preferences', {
+        const resp = await adminApiFetch('/api/admin/preferences', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(toSave),

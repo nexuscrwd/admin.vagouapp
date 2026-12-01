@@ -16,7 +16,7 @@ export function getLastAdminSyncError(): string | null {
   return lastAdminSyncError;
 }
 
-async function adminApiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+export async function adminApiFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers || {});
   try {
     const { data } = await supabase.auth.getSession();
@@ -30,6 +30,64 @@ async function adminApiFetch(url: string, init: RequestInit = {}): Promise<Respo
     cache: 'no-store',
     headers,
   });
+}
+
+function normalizeV6AdminRoleAndLevel(
+  rawRole?: unknown,
+  rawAccessLevel?: unknown
+): { role: 'super_admin' | 'admin' | 'support'; access_level: 100 | 70 | 40 } {
+  const combined = `${String(rawAccessLevel ?? '')} ${String(rawRole ?? '')}`.trim().toLowerCase();
+  const numericLevel = Number(rawAccessLevel);
+  if (
+    combined.includes('suport') ||
+    combined.includes('support') ||
+    (Number.isFinite(numericLevel) && numericLevel > 0 && numericLevel < 60)
+  ) {
+    return { role: 'support', access_level: 40 };
+  }
+  if (
+    combined.includes('moder') ||
+    (combined === 'admin' && !combined.includes('super')) ||
+    (Number.isFinite(numericLevel) && numericLevel >= 60 && numericLevel < 90)
+  ) {
+    return { role: 'admin', access_level: 70 };
+  }
+  return { role: 'super_admin', access_level: 100 };
+}
+
+function normalizeV6ProfessionalAccessLevel(raw?: unknown): 'admin' | 'manager' | 'professional' | 'receptionist' {
+  const val = String(raw || 'professional').trim().toLowerCase();
+  if (val.includes('propriet') || val.includes('dono') || val.includes('owner') || val === 'admin') return 'admin';
+  if (val.includes('gerent') || val.includes('manager')) return 'manager';
+  if (val.includes('recep') || val.includes('receptionist')) return 'receptionist';
+  return 'professional';
+}
+
+function normalizeV6SalonMemberRole(raw?: unknown): 'owner' | 'manager' | 'professional' | 'receptionist' {
+  const val = String(raw || 'owner').trim().toLowerCase();
+  if (val.includes('gerent') || val.includes('manager')) return 'manager';
+  if (val.includes('recep') || val.includes('receptionist')) return 'receptionist';
+  if (val.includes('prof') || val.includes('mei') || val.includes('clt')) return 'professional';
+  return 'owner';
+}
+
+function normalizeV6SalonStatus(raw?: unknown): 'active' | 'pending' | 'suspended' | 'archived' {
+  const val = String(raw || 'active').trim().toLowerCase();
+  if (val === 'active' || val === 'ativo' || val === 'approved') return 'active';
+  if (val === 'suspended' || val === 'suspenso' || val === 'blocked' || val === 'inactive') return 'suspended';
+  if (val === 'archived' || val === 'arquivado') return 'archived';
+  if (val === 'pending' || val === 'pendente' || val === 'incomplete' || val === 'incompleto') return 'pending';
+  return 'active';
+}
+
+function normalizeV6BillingPlan(raw?: unknown): 'per_booking' | 'monthly_subscription' | 'enterprise' | 'trial' {
+  const val = String(raw || 'per_booking').trim().toLowerCase();
+  if (val === 'monthly_subscription' || val === 'monthly' || val === 'mensal' || val === 'subscription') {
+    return 'monthly_subscription';
+  }
+  if (val === 'enterprise' || val === 'corporate') return 'enterprise';
+  if (val === 'trial' || val === 'free' || val === 'teste') return 'trial';
+  return 'per_booking';
 }
 
 export async function safeSupabaseClientWrite(
@@ -1180,7 +1238,7 @@ export async function createAdminSalon(
 ): Promise<{ success: boolean; salon?: AdminSalonItem; error?: string }> {
   try {
     try {
-      const resp = await fetch('/api/admin/salons', {
+      const resp = await adminApiFetch('/api/admin/salons', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(salonData),
@@ -1434,26 +1492,28 @@ export async function bulkUpdateSalons(
   targetStatus?: AdminSalonItem['status']
 ): Promise<{ success: boolean; count?: number; error?: string }> {
   try {
+    let apiErrorMsg = '';
     try {
-      const resp = await fetch('/api/admin/salons/bulk-action', {
+      const resp = await adminApiFetch('/api/admin/salons/bulk-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids, action, targetStatus }),
       });
-      if (resp.ok) {
-        const json = await resp.json();
-        if (json.success) return json;
-      }
+      const json = await resp.json().catch(() => ({}));
+      if (resp.ok && json.success) return json;
+      if (json.error) apiErrorMsg = json.error;
     } catch {}
 
     if (action === 'update_status' && targetStatus) {
-      const normalizedStatus = targetStatus === 'incomplete' ? 'pending' : targetStatus;
-      await supabaseAdmin
+      const normalizedStatus = normalizeV6SalonStatus(targetStatus);
+      const { error } = await supabaseAdmin
         .from('salons')
-        .update({ status: normalizedStatus, is_active: normalizedStatus === 'active' })
+        .update({ status: normalizedStatus, is_active: normalizedStatus === 'active', updated_at: new Date().toISOString() })
         .in('id', ids);
+      if (error) return { success: false, error: apiErrorMsg || error.message };
     } else if (action === 'delete') {
-      await supabaseAdmin.from('salons').delete().in('id', ids);
+      const { error } = await supabaseAdmin.from('salons').delete().in('id', ids);
+      if (error) return { success: false, error: apiErrorMsg || error.message };
     }
 
     return { success: true, count: ids.length };
@@ -1470,7 +1530,7 @@ export async function updateAdminSalon(
     let apiErrorMsg = '';
 
     try {
-      const resp = await fetch(`/api/admin/salons/${salonId}`, {
+      const resp = await adminApiFetch(`/api/admin/salons/${salonId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updates),
@@ -1485,41 +1545,52 @@ export async function updateAdminSalon(
       apiErrorMsg = fetchErr?.message || '';
     }
 
+    const nowIso = new Date().toISOString();
     const dbPayload: Record<string, any> = {
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     };
-    if (updates.trade_name !== undefined) {
-      dbPayload.trade_name = updates.trade_name;
-      dbPayload.name = updates.trade_name;
-    }
+    if (updates.trade_name !== undefined) dbPayload.trade_name = updates.trade_name;
     if (updates.legal_name !== undefined) dbPayload.legal_name = updates.legal_name;
-    if (updates.slug !== undefined) {
-      dbPayload.slug = updates.slug;
-      dbPayload.subdomain = updates.slug;
-    }
+    if (updates.slug !== undefined) dbPayload.slug = updates.slug;
     if (updates.category !== undefined) dbPayload.category = updates.category;
     if (updates.status !== undefined) {
-      dbPayload.status = updates.status;
-      dbPayload.is_active = updates.status === 'active';
+      const normalizedStatus = normalizeV6SalonStatus(updates.status);
+      dbPayload.status = normalizedStatus;
+      dbPayload.is_active = normalizedStatus === 'active';
     }
-    if (updates.is_verified !== undefined) dbPayload.is_verified = updates.is_verified;
     if (updates.phone_whatsapp !== undefined) {
-      dbPayload.phone_whatsapp = updates.phone_whatsapp;
+      dbPayload.whatsapp = updates.phone_whatsapp;
       dbPayload.phone = updates.phone_whatsapp;
     }
-    if (updates.phone_landline !== undefined) dbPayload.phone_landline = updates.phone_landline;
     if (updates.email !== undefined) dbPayload.email = updates.email;
-    if (updates.document_type !== undefined) dbPayload.document_type = updates.document_type;
-    if (updates.document_number !== undefined) dbPayload.document_number = updates.document_number;
-    if (updates.owner_cpf !== undefined) dbPayload.owner_cpf = updates.owner_cpf;
-    if (updates.operating_model !== undefined) dbPayload.operating_model = updates.operating_model;
-    if (updates.billing_plan !== undefined) dbPayload.billing_plan = updates.billing_plan;
+    if (updates.document_number !== undefined && updates.document_type !== 'CPF') {
+      dbPayload.cnpj = updates.document_number || null;
+    }
+    if (updates.owner_cpf !== undefined) dbPayload.owner_cpf = updates.owner_cpf || null;
+    if (updates.operating_model !== undefined || updates.home_delivery_enabled !== undefined) {
+      dbPayload.home_delivery_enabled = Boolean(
+        updates.home_delivery_enabled ??
+          (updates.operating_model === 'delivery' ||
+            updates.operating_model === 'home_only' ||
+            updates.operating_model === 'hybrid' ||
+            updates.operating_model === 'home_service')
+      );
+    }
+    if (updates.billing_plan !== undefined) {
+      dbPayload.billing_plan = normalizeV6BillingPlan(updates.billing_plan);
+    }
     if (updates.fee_per_booking !== undefined || updates.billing_fee_value !== undefined) {
-      dbPayload.billing_fee_value = Number(updates.fee_per_booking ?? updates.billing_fee_value ?? 2.5);
+      dbPayload.fee_per_booking = Number(updates.fee_per_booking ?? updates.billing_fee_value ?? 2.5);
+    }
+    if (updates.monthly_subscription_fee !== undefined) {
+      dbPayload.monthly_subscription_fee = Number(updates.monthly_subscription_fee);
+    }
+    if (updates.billing_due_day !== undefined) {
+      dbPayload.billing_due_day = Math.min(28, Math.max(1, Math.round(Number(updates.billing_due_day) || 10)));
     }
     if (updates.pix_key !== undefined) dbPayload.pix_key = updates.pix_key;
     if (updates.pix_keys !== undefined) dbPayload.pix_keys = updates.pix_keys;
-    if (updates.operating_hours !== undefined) dbPayload.operating_hours = updates.operating_hours;
+    if (updates.operating_hours !== undefined) dbPayload.business_hours = updates.operating_hours;
     if (updates.address !== undefined) dbPayload.address = updates.address;
     if (updates.street_number !== undefined) dbPayload.street_number = updates.street_number;
     if (updates.complement !== undefined) dbPayload.complement = updates.complement;
@@ -1533,31 +1604,44 @@ export async function updateAdminSalon(
     if (updates.logo_dark_url !== undefined) dbPayload.logo_dark_url = updates.logo_dark_url;
     if (updates.logo_light_url !== undefined) dbPayload.logo_light_url = updates.logo_light_url;
     if (updates.favicon_url !== undefined) dbPayload.favicon_url = updates.favicon_url;
-    if (updates.cover_image_url !== undefined) dbPayload.cover_image_url = updates.cover_image_url;
+    if (updates.cover_image_url !== undefined) dbPayload.cover_url = updates.cover_image_url;
     if (updates.facade_photo_url !== undefined) dbPayload.facade_photo_url = updates.facade_photo_url;
     if (updates.interior_photo_url !== undefined) dbPayload.interior_photo_url = updates.interior_photo_url;
     if (updates.slogan !== undefined) dbPayload.slogan = updates.slogan;
-    if (updates.brand_font !== undefined) dbPayload.brand_font = updates.brand_font;
-    if (updates.default_theme !== undefined) dbPayload.default_theme = updates.default_theme;
-    if (updates.primary_color !== undefined) dbPayload.primary_color = updates.primary_color;
-    if (updates.secondary_color !== undefined) dbPayload.secondary_color = updates.secondary_color;
 
-    if (Object.keys(dbPayload).length > 0) {
-      const { data: updatedRow, error } = await safeSupabaseClientWrite('salons', 'update', dbPayload, {
-        eqColumn: 'id',
-        eqValue: salonId,
-      });
-      if (error) {
-        console.error('[Supabase Admin Update] Erro ao gravar no banco:', error.message);
-        return {
-          success: false,
-          error: apiErrorMsg || error.message || 'Não foi possível gravar as alterações no Supabase.',
-        };
-      }
-      return { success: true, salon: updatedRow || undefined };
+    const uiUpdates: Record<string, any> = {};
+    if (updates.brand_font !== undefined) uiUpdates.brand_font = updates.brand_font;
+    if (updates.default_theme !== undefined) {
+      uiUpdates.default_theme = String(updates.default_theme).toLowerCase() === 'dark' ? 'dark' : 'light';
+    }
+    if (updates.primary_color !== undefined) uiUpdates.primary_color = updates.primary_color;
+    if (updates.secondary_color !== undefined) uiUpdates.secondary_color = updates.secondary_color;
+    if ((updates as any).logo_text_fallback !== undefined) {
+      uiUpdates.logo_text_fallback = (updates as any).logo_text_fallback;
     }
 
-    return { success: true };
+    const { data: updatedRow, error } = await safeSupabaseClientWrite('salons', 'update', dbPayload, {
+      eqColumn: 'id',
+      eqValue: salonId,
+    });
+    if (error || !updatedRow) {
+      console.error('[Supabase Admin Update] Erro ao gravar no banco:', error?.message);
+      return {
+        success: false,
+        error: apiErrorMsg || error?.message || 'Não foi possível gravar as alterações no Supabase.',
+      };
+    }
+
+    if (Object.keys(uiUpdates).length > 0) {
+      await safeSupabaseClientWrite(
+        'salon_ui_settings',
+        'upsert',
+        { salon_id: salonId, ...uiUpdates, updated_at: nowIso },
+        { onConflict: 'salon_id' }
+      );
+    }
+
+    return { success: true, salon: updatedRow };
   } catch (err: any) {
     console.error('[Supabase Admin Update] Exceção:', err);
     return { success: false, error: err?.message || 'Falha ao atualizar salão' };
@@ -1566,16 +1650,20 @@ export async function updateAdminSalon(
 
 export async function deleteAdminSalon(salonId: string): Promise<{ success: boolean; error?: string }> {
   try {
+    let apiErrorMsg = '';
     try {
-      const resp = await fetch(`/api/admin/salons/${salonId}`, { method: 'DELETE' });
-      if (resp.ok) {
+      const resp = await adminApiFetch(`/api/admin/salons/${salonId}`, { method: 'DELETE' });
+      const json = await resp.json().catch(() => ({}));
+      if (resp.ok && json.success !== false) {
         return { success: true };
       }
+      if (json.error) apiErrorMsg = json.error;
     } catch {}
 
     const { error } = await supabaseAdmin.from('salons').delete().eq('id', salonId);
     if (error) {
       console.warn('[Supabase Admin Delete] Erro:', error.message);
+      return { success: false, error: apiErrorMsg || error.message };
     }
 
     return { success: true };
@@ -1818,14 +1906,9 @@ export async function registerAdmin(payload: {
   password: string;
   role?: 'superadmin' | 'moderator' | 'support';
 }): Promise<{ success: boolean; admin?: SystemAdminUser; error?: string; message?: string }> {
-  const resolvedRole: 'superadmin' | 'moderator' | 'support' =
-    payload.role === 'moderator' || payload.role === 'support' ? payload.role : 'superadmin';
-  const resolvedAccessLevel =
-    resolvedRole === 'moderator'
-      ? 'Moderador'
-      : resolvedRole === 'support'
-      ? 'Suporte Técnico'
-      : 'Superadmin Master';
+  const normalizedAdmin = normalizeV6AdminRoleAndLevel(payload.role);
+  const resolvedRole = normalizedAdmin.role;
+  const resolvedAccessLevel = normalizedAdmin.access_level;
 
   const cleanUser = payload.username.trim().replace(/^@+/, '');
   if (
@@ -1840,8 +1923,9 @@ export async function registerAdmin(payload: {
     };
   }
 
+  let apiError = '';
   try {
-    const resp = await fetch('/api/admin/auth/register', {
+    const resp = await adminApiFetch('/api/admin/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...payload, role: resolvedRole }),
@@ -1854,7 +1938,7 @@ export async function registerAdmin(payload: {
         return json;
       }
       if (json.error) {
-        return { success: false, error: json.error };
+        apiError = json.error;
       }
     }
   } catch {}
@@ -1870,7 +1954,7 @@ export async function registerAdmin(payload: {
 
     if (!rpcError && rpcData && typeof rpcData === 'object') {
       if (rpcData.success && rpcData.admin) {
-        if (resolvedRole !== 'superadmin' && rpcData.admin.id) {
+        if (resolvedRole !== 'super_admin' && rpcData.admin.id) {
           await safeSupabaseClientWrite(
             'system_admins',
             'update',
@@ -1892,13 +1976,14 @@ export async function registerAdmin(payload: {
   try {
     const { data: dbAdmin, error: insertError } = await safeSupabaseClientWrite('system_admins', 'insert', {
       full_name: payload.full_name.trim(),
-      username: payload.username.trim().replace(/^@+/, ''),
+      username: cleanUser,
       email: payload.email.trim().toLowerCase(),
       phone_whatsapp: payload.phone_whatsapp.trim(),
       password_hash: payload.password,
       role: resolvedRole,
       access_level: resolvedAccessLevel,
       is_active: true,
+      created_via: 'admvapp',
     });
 
     if (!insertError && dbAdmin) {
@@ -1907,9 +1992,14 @@ export async function registerAdmin(payload: {
       if (!getStoredAdmin()) setStoredAdmin(adminWithPass);
       return { success: true, admin: adminWithPass, message: 'Administrador cadastrado com sucesso!' };
     }
-  } catch {}
+    if (insertError) {
+      return { success: false, error: apiError || insertError.message };
+    }
+  } catch (err: any) {
+    return { success: false, error: apiError || err?.message || 'Erro ao gravar administrador.' };
+  }
 
-  return { success: false, error: 'Não foi possível concluir o cadastro. Verifique a conexão com o banco de dados.' };
+  return { success: false, error: apiError || 'Não foi possível concluir o cadastro. Verifique a conexão com o banco de dados.' };
 }
 
 export async function checkAdminBootstrapStatus(): Promise<{
@@ -2023,6 +2113,41 @@ export async function loginAdmin(
     }
   } catch (fallbackErr) {
     console.warn('[loginAdmin] Erro no fallback verify_admin_login:', fallbackErr);
+  }
+
+  if (cleanQuery.includes('@')) {
+    try {
+      const { data: authRes, error: authErr } = await supabase.auth.signInWithPassword({
+        email: cleanQuery.toLowerCase(),
+        password,
+      });
+      if (!authErr && authRes?.user) {
+        const { data: adminRow } = await supabase
+          .from('system_admins')
+          .select('id, user_id, full_name, username, email, phone_whatsapp, role, access_level, is_active, avatar_url, last_login_at, created_at')
+          .or(`user_id.eq.${authRes.user.id},email.ilike.${cleanQuery.toLowerCase()}`)
+          .maybeSingle();
+        if (adminRow) {
+          if (adminRow.is_active === false) {
+            await supabase.auth.signOut().catch(() => {});
+            return { success: false, error: 'Conta de administrador inativa ou suspensa.' };
+          }
+          const safeAdmin: SystemAdminUser = {
+            id: adminRow.id,
+            full_name: adminRow.full_name,
+            username: adminRow.username,
+            email: adminRow.email,
+            phone_whatsapp: adminRow.phone_whatsapp || '',
+            role: adminRow.role === 'super_admin' ? 'superadmin' : (adminRow.role as any) || 'superadmin',
+            is_active: true,
+            avatar_url: adminRow.avatar_url || '',
+          };
+          setStoredAdmin(safeAdmin);
+          return { success: true, admin: safeAdmin };
+        }
+        await supabase.auth.signOut().catch(() => {});
+      }
+    } catch {}
   }
 
   return {
@@ -2157,7 +2282,7 @@ export async function toggleAdminStatus(
   isActive: boolean
 ): Promise<{ success: boolean; admin?: SystemAdminUser; error?: string }> {
   try {
-    const resp = await fetch(`/api/admin/system-admins/${adminId}/status`, {
+    const resp = await adminApiFetch(`/api/admin/system-admins/${adminId}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_active: isActive }),
@@ -2394,7 +2519,7 @@ export async function resetUserSecurityAdmin(
   options: { resetSecurityQuestion?: boolean; newPassword?: string }
 ): Promise<{ success: boolean; message?: string; error?: string }> {
   try {
-    const resp = await fetch(`/api/admin/users/${kind}/${encodeURIComponent(userId)}/reset-security`, {
+    const resp = await adminApiFetch(`/api/admin/users/${kind}/${encodeURIComponent(userId)}/reset-security`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(options),
@@ -2409,9 +2534,9 @@ export async function resetUserSecurityAdmin(
   }
 }
 
-export async function unlinkClientDependent(dependentId: string): Promise<{ success: boolean }> {
+export async function unlinkClientDependent(dependentId: string): Promise<{ success: boolean; error?: string }> {
   try {
-    const resp = await fetch(`/api/admin/dependents/${dependentId}/unlink`, { method: 'PATCH' });
+    const resp = await adminApiFetch(`/api/admin/dependents/${dependentId}/unlink`, { method: 'PATCH' });
     if (resp.ok) {
       return { success: true };
     }
@@ -2422,16 +2547,17 @@ export async function unlinkClientDependent(dependentId: string): Promise<{ succ
       .from('dependents')
       .update({
         is_unlinked: true,
-        unlinked_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       })
       .eq('id', dependentId);
 
     if (error) {
       console.warn('[Supabase Admin] Falha ao desvincular dependente no banco:', error);
+      return { success: false, error: error.message };
     }
     return { success: true };
-  } catch {
-    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Erro ao desvincular dependente.' };
   }
 }
 
@@ -2574,7 +2700,7 @@ export async function updateAdminUser(
   }
 
   try {
-    const resp = await fetch(`/api/admin/system-admins/${adminId}`, {
+    const resp = await adminApiFetch(`/api/admin/system-admins/${adminId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updates),
@@ -2594,30 +2720,25 @@ export async function updateAdminUser(
   }
 
   try {
-    if (dbUpdates.role && !dbUpdates.access_level) {
-      dbUpdates.access_level =
-        dbUpdates.role === 'moderator'
-          ? 'Moderador'
-          : dbUpdates.role === 'support'
-          ? 'Suporte Técnico'
-          : 'Superadmin Master';
+    if (dbUpdates.role !== undefined || dbUpdates.access_level !== undefined) {
+      const normalized = normalizeV6AdminRoleAndLevel(dbUpdates.role, dbUpdates.access_level);
+      dbUpdates.role = normalized.role;
+      dbUpdates.access_level = normalized.access_level;
     }
     const { data, error } = await safeSupabaseClientWrite('system_admins', 'update', dbUpdates, {
       eqColumn: 'id',
       eqValue: adminId,
     });
 
-    if (error) {
+    if (error || !data) {
       console.warn('[Supabase Admin] Falha ao atualizar dados do admin:', error);
-      return { success: false, error: error.message };
+      return { success: false, error: error?.message || 'Sem permissão ou registro não encontrado.' };
     }
 
-    const updatedAdmin = data
-      ? {
-          ...data,
-          password: data.password_hash || dbUpdates.password_hash || '',
-        }
-      : undefined;
+    const updatedAdmin = {
+      ...data,
+      password: data.password_hash || dbUpdates.password_hash || '',
+    };
 
     return { success: true, admin: updatedAdmin as SystemAdminUser };
   } catch (err: any) {
@@ -2670,7 +2791,7 @@ export async function updateUnifiedUserData(
 ): Promise<{ success: boolean; user?: any; migrated?: boolean; sourceTable?: string; targetTable?: string; error?: string }> {
   let apiErrorMsg = '';
   try {
-    const resp = await fetch(`/api/admin/users/${kind}/${id}`, {
+    const resp = await adminApiFetch(`/api/admin/users/${kind}/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -2682,7 +2803,7 @@ export async function updateUnifiedUserData(
         return {
           success: true,
           user: json.user,
-          migrated: json.migrated,
+          migrated: Boolean(json.migrated || (json.migratedFrom && json.migratedTo)),
           sourceTable: json.sourceTable,
           targetTable: json.targetTable,
         };
@@ -2699,11 +2820,13 @@ export async function updateUnifiedUserData(
   try {
     if (id.startsWith('su-')) {
       const realSalonId = id.replace(/^su-/, '');
-      const salonPayload: Record<string, any> = {};
+      const salonPayload: Record<string, any> = { updated_at: new Date().toISOString() };
       if (payload.name !== undefined) salonPayload.legal_name = payload.name;
       if (payload.email !== undefined) salonPayload.email = payload.email;
-      if (payload.phone !== undefined) salonPayload.phone_whatsapp = payload.phone;
-      if (payload.phoneSecondary !== undefined) salonPayload.phone_landline = payload.phoneSecondary;
+      if (payload.phone !== undefined) {
+        salonPayload.whatsapp = payload.phone;
+        salonPayload.phone = payload.phone;
+      }
       if (payload.cpf !== undefined) salonPayload.owner_cpf = payload.cpf;
       if (payload.address !== undefined) salonPayload.address = payload.address;
       if (payload.streetNumber !== undefined) salonPayload.street_number = payload.streetNumber;
@@ -2762,13 +2885,39 @@ export async function updateUnifiedUserData(
       }
     }
 
-    const resolvedName = (payload.name ?? existingRecord?.full_name ?? existingRecord?.name ?? '').trim();
-    const resolvedEmail = (payload.email && payload.email !== '—' ? payload.email : existingRecord?.email ?? '')
+    let linkedProfile: any = null;
+    const lookupProfileId = existingRecord?.user_id || id;
+    if (lookupProfileId) {
+      const { data: profById } = await supabase.from('profiles').select('*').eq('id', lookupProfileId).maybeSingle();
+      if (profById) linkedProfile = profById;
+    }
+    if (!linkedProfile && (payload.email || existingRecord?.email)) {
+      const em = String(payload.email || existingRecord?.email || '').trim().toLowerCase();
+      if (em && em !== '—') {
+        const { data: profByEmail } = await supabase.from('profiles').select('*').ilike('email', em).maybeSingle();
+        if (profByEmail) linkedProfile = profByEmail;
+      }
+    }
+
+    const resolvedUserId: string | null = existingRecord?.user_id || linkedProfile?.id || null;
+    const resolvedName = (
+      payload.name ??
+      existingRecord?.full_name ??
+      existingRecord?.name ??
+      linkedProfile?.full_name ??
+      'Usuário'
+    ).trim();
+    const resolvedEmail = (
+      payload.email && payload.email !== '—'
+        ? payload.email
+        : existingRecord?.email ?? linkedProfile?.email ?? ''
+    )
       .trim()
       .toLowerCase();
     const resolvedUsername = (
       payload.username ??
       existingRecord?.username ??
+      linkedProfile?.username ??
       (resolvedEmail ? resolvedEmail.split('@')[0] : 'usuario')
     )
       .trim()
@@ -2776,14 +2925,9 @@ export async function updateUnifiedUserData(
     const resolvedPhone = (
       payload.phone && payload.phone !== '—'
         ? payload.phone
-        : existingRecord?.phone_whatsapp ?? existingRecord?.phone ?? ''
+        : existingRecord?.phone_whatsapp ?? existingRecord?.phone ?? linkedProfile?.phone ?? ''
     ).trim();
-    const resolvedPhoneSecondary = (
-      payload.phoneSecondary && payload.phoneSecondary !== '—'
-        ? payload.phoneSecondary
-        : existingRecord?.phone_secondary ?? ''
-    ).trim();
-    const resolvedCpf = (payload.cpf ?? existingRecord?.cpf ?? '').trim();
+    const resolvedCpf = (payload.cpf ?? existingRecord?.cpf ?? linkedProfile?.cpf ?? '').trim();
     const resolvedPassword =
       payload.password !== undefined && String(payload.password).trim() !== '' && payload.password !== '—'
         ? String(payload.password).trim()
@@ -2795,103 +2939,206 @@ export async function updateUnifiedUserData(
         ? payload.avatarUrl
         : payload.avatar_url !== undefined
         ? payload.avatar_url
-        : existingRecord?.avatar_url ?? null;
+        : existingRecord?.avatar_url ?? linkedProfile?.avatar_url ?? null;
 
+    const nowIso = new Date().toISOString();
     const dbPayload: Record<string, any> = {
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     };
 
-    if (resolvedName) {
-      if (targetTable === 'clients') {
-        dbPayload.name = resolvedName;
-        dbPayload.full_name = resolvedName;
-      } else if (targetTable === 'professionals') {
-        dbPayload.name = resolvedName;
-      } else {
-        dbPayload.full_name = resolvedName;
-      }
-    }
-
-    if (resolvedUsername && targetTable !== 'dependents') dbPayload.username = resolvedUsername;
-    if (resolvedEmail && targetTable !== 'dependents') dbPayload.email = resolvedEmail;
-
-    if (targetTable !== 'dependents') {
-      if (targetTable === 'clients') {
-        dbPayload.phone = resolvedPhone || null;
-      } else if (targetTable === 'professionals') {
-        dbPayload.phone = resolvedPhone || null;
-        dbPayload.phone_whatsapp = resolvedPhone || null;
-      } else {
-        dbPayload.phone_whatsapp = resolvedPhone || null;
-      }
-      dbPayload.phone_secondary = resolvedPhoneSecondary || null;
-    }
-
-    if (payload.cpf !== undefined || existingRecord?.cpf) dbPayload.cpf = resolvedCpf || null;
-    if (payload.address !== undefined) dbPayload.address = payload.address || null;
-    if (payload.streetNumber !== undefined) dbPayload.street_number = payload.streetNumber || null;
-    if (payload.complement !== undefined) dbPayload.complement = payload.complement || null;
-    if (payload.neighborhood !== undefined) dbPayload.neighborhood = payload.neighborhood || null;
-    if (payload.city !== undefined) dbPayload.city = payload.city || 'São Paulo';
-    if (payload.state !== undefined) dbPayload.state = payload.state || 'SP';
-    if (payload.cep !== undefined) dbPayload.cep = payload.cep || null;
-    if (payload.latitude !== undefined) dbPayload.latitude = payload.latitude;
-    if (payload.longitude !== undefined) dbPayload.longitude = payload.longitude;
-    if (resolvedAccessLevel !== undefined) dbPayload.access_level = resolvedAccessLevel;
-    if (resolvedPassword && targetTable !== 'dependents') dbPayload.password_hash = resolvedPassword;
-
     if (targetTable === 'system_admins') {
-      const lowerAccess = String(resolvedAccessLevel || '').toLowerCase();
-      dbPayload.role = lowerAccess.includes('suporte')
-        ? 'support'
-        : lowerAccess.includes('moderador')
-        ? 'admin'
-        : 'super_admin';
+      const normalizedAdmin = normalizeV6AdminRoleAndLevel(payload.role, resolvedAccessLevel);
+      dbPayload.full_name = resolvedName;
+      dbPayload.username = resolvedUsername || `admin_${id.slice(0, 6)}`;
+      dbPayload.email = resolvedEmail || `${dbPayload.username}@vagouapp.com`;
+      dbPayload.phone_whatsapp = resolvedPhone || null;
+      dbPayload.cpf = resolvedCpf || null;
+      dbPayload.role = normalizedAdmin.role;
+      dbPayload.access_level = normalizedAdmin.access_level;
       dbPayload.is_active = resolvedIsActive;
-    } else if (targetTable === 'salon_members') {
-      const lowerAccess = String(resolvedAccessLevel || '').toLowerCase();
-      dbPayload.role = lowerAccess.includes('gerente')
-        ? 'manager'
-        : lowerAccess.includes('recep')
-        ? 'receptionist'
-        : 'owner';
-      dbPayload.is_active = resolvedIsActive;
-    } else if (targetTable === 'professionals') {
-      dbPayload.is_active = resolvedIsActive;
-      dbPayload.role = existingRecord?.role || 'Especialista';
+      if (resolvedUserId) dbPayload.user_id = resolvedUserId;
+      if (resolvedPassword) {
+        dbPayload.password_hash = resolvedPassword;
+      } else if (sourceTable !== 'system_admins') {
+        dbPayload.password_hash = '__AUTH_MANAGED__';
+      }
+      if (resolvedAvatar !== undefined) {
+        dbPayload.avatar_url = isSafeMediaUrl(resolvedAvatar) ? resolvedAvatar : null;
+      }
     } else if (targetTable === 'clients') {
+      dbPayload.full_name = resolvedName;
+      if (resolvedEmail) dbPayload.email = resolvedEmail;
+      dbPayload.phone = resolvedPhone || null;
+      dbPayload.cpf = resolvedCpf || null;
       dbPayload.is_active = resolvedIsActive;
+      if (sourceTable !== 'clients' && resolvedUserId) dbPayload.user_id = resolvedUserId;
+      if (payload.address !== undefined) dbPayload.address = payload.address || null;
+      if (payload.streetNumber !== undefined) dbPayload.street_number = payload.streetNumber || null;
+      if (payload.complement !== undefined) dbPayload.complement = payload.complement || null;
+      if (payload.neighborhood !== undefined) dbPayload.neighborhood = payload.neighborhood || null;
+      if (payload.city !== undefined) dbPayload.city = payload.city || 'São Paulo';
+      if (payload.state !== undefined) dbPayload.state = payload.state || 'SP';
+      if (payload.cep !== undefined) dbPayload.cep = payload.cep || null;
+      if (payload.latitude !== undefined) dbPayload.latitude = payload.latitude;
+      if (payload.longitude !== undefined) dbPayload.longitude = payload.longitude;
+      if (resolvedAvatar !== undefined) {
+        dbPayload.avatar_url = isSafeMediaUrl(resolvedAvatar) ? resolvedAvatar : null;
+      }
+    } else if (targetTable === 'professionals') {
+      dbPayload.full_name = resolvedName;
+      if (resolvedEmail) dbPayload.email = resolvedEmail;
+      dbPayload.phone = resolvedPhone || null;
+      dbPayload.cpf = resolvedCpf || null;
+      dbPayload.role = existingRecord?.role || 'Especialista';
+      dbPayload.access_level = normalizeV6ProfessionalAccessLevel(resolvedAccessLevel);
+      dbPayload.is_active = resolvedIsActive;
+      if (resolvedUserId) dbPayload.user_id = resolvedUserId;
+      if (payload.salonId || existingRecord?.salon_id) {
+        dbPayload.salon_id = payload.salonId || existingRecord.salon_id;
+      }
+      if (payload.address !== undefined) dbPayload.address = payload.address || null;
+      if (payload.streetNumber !== undefined) dbPayload.street_number = payload.streetNumber || null;
+      if (payload.complement !== undefined) dbPayload.complement = payload.complement || null;
+      if (payload.neighborhood !== undefined) dbPayload.neighborhood = payload.neighborhood || null;
+      if (payload.city !== undefined) dbPayload.city = payload.city || 'São Paulo';
+      if (payload.state !== undefined) dbPayload.state = payload.state || 'SP';
+      if (payload.cep !== undefined) dbPayload.cep = payload.cep || null;
+      if (payload.latitude !== undefined) dbPayload.latitude = payload.latitude;
+      if (payload.longitude !== undefined) dbPayload.longitude = payload.longitude;
+      if (resolvedAvatar !== undefined) {
+        dbPayload.avatar_url = isSafeMediaUrl(resolvedAvatar) ? resolvedAvatar : null;
+      }
+    } else if (targetTable === 'salon_members') {
+      dbPayload.role = normalizeV6SalonMemberRole(resolvedAccessLevel);
+      dbPayload.is_active = resolvedIsActive;
+      if (payload.salonId || existingRecord?.salon_id) {
+        dbPayload.salon_id = payload.salonId || existingRecord.salon_id;
+      }
+      if (resolvedUserId) dbPayload.user_id = resolvedUserId;
+    } else if (targetTable === 'dependents') {
+      dbPayload.full_name = resolvedName;
+      dbPayload.phone = resolvedPhone || null;
+      dbPayload.email = resolvedEmail || null;
+      dbPayload.is_unlinked = !resolvedIsActive;
+      if (resolvedAvatar !== undefined) {
+        dbPayload.avatar_url = isSafeMediaUrl(resolvedAvatar) ? resolvedAvatar : null;
+      }
     }
 
-    if (resolvedAvatar !== undefined) {
-      dbPayload.avatar_url = isSafeMediaUrl(resolvedAvatar) ? resolvedAvatar : null;
+    if (resolvedUserId) {
+      const profileRole =
+        targetTable === 'system_admins'
+          ? 'super_admin'
+          : targetTable === 'salon_members'
+          ? 'salon_owner'
+          : targetTable === 'professionals'
+          ? 'salon_staff'
+          : 'client';
+      await safeSupabaseClientWrite(
+        'profiles',
+        'update',
+        {
+          full_name: resolvedName,
+          role: profileRole,
+          ...(resolvedUsername ? { username: resolvedUsername } : {}),
+          ...(resolvedEmail ? { email: resolvedEmail } : {}),
+          ...(resolvedPhone ? { phone: resolvedPhone } : {}),
+          ...(resolvedCpf ? { cpf: resolvedCpf } : {}),
+          ...(resolvedAvatar !== undefined ? { avatar_url: isSafeMediaUrl(resolvedAvatar) ? resolvedAvatar : null } : {}),
+          is_active: resolvedIsActive,
+          updated_at: nowIso,
+        },
+        { eqColumn: 'id', eqValue: resolvedUserId }
+      );
     }
 
     const isCrossTableMigration = sourceTable !== targetTable;
 
     if (isCrossTableMigration) {
-      const insertPayload: Record<string, any> = {
-        id,
-        ...dbPayload,
-        created_at: existingRecord?.created_at || new Date().toISOString(),
-        created_via: existingRecord?.created_via || 'admvapp',
-      };
+      if ((targetTable === 'professionals' || targetTable === 'salon_members') && !dbPayload.salon_id) {
+        return {
+          success: false,
+          error:
+            targetTable === 'professionals'
+              ? 'Para migrar um usuário para Profissional, vincule-o dentro da aba Equipe de um Estabelecimento.'
+              : 'Para migrar um usuário para Gestor de Salão, vincule-o a um Estabelecimento.',
+        };
+      }
+      if (targetTable === 'salon_members' && !dbPayload.user_id) {
+        return {
+          success: false,
+          error: 'Este usuário não possui conta Auth vinculada para atuar como Gestor de Salão.',
+        };
+      }
 
-      const { data: migratedData, error: migErr } = await safeSupabaseClientWrite(
-        targetTable,
-        'upsert',
-        insertPayload,
-        { onConflict: 'id' }
-      );
+      let migratedData: any = null;
+      let migErr: any = null;
 
-      if (migErr) {
-        return { success: false, error: apiErrorMsg || migErr.message };
+      if (targetTable === 'system_admins') {
+        let existingAdminMatch: any = null;
+        if (resolvedUserId) {
+          const { data: byUid } = await supabaseAdmin
+            .from('system_admins')
+            .select('id')
+            .eq('user_id', resolvedUserId)
+            .maybeSingle();
+          if (byUid) existingAdminMatch = byUid;
+        }
+        if (!existingAdminMatch && dbPayload.email) {
+          const { data: byEmail } = await supabaseAdmin
+            .from('system_admins')
+            .select('id')
+            .ilike('email', dbPayload.email)
+            .maybeSingle();
+          if (byEmail) existingAdminMatch = byEmail;
+        }
+        if (existingAdminMatch?.id) {
+          const resUpd = await safeSupabaseClientWrite('system_admins', 'update', dbPayload, {
+            eqColumn: 'id',
+            eqValue: existingAdminMatch.id,
+          });
+          migratedData = resUpd.data;
+          migErr = resUpd.error;
+        } else {
+          const resIns = await safeSupabaseClientWrite(
+            'system_admins',
+            'upsert',
+            {
+              id,
+              ...dbPayload,
+              created_at: existingRecord?.created_at || nowIso,
+              created_via: 'admvapp',
+            },
+            { onConflict: 'id' }
+          );
+          migratedData = resIns.data;
+          migErr = resIns.error;
+        }
+      } else {
+        const resUp = await safeSupabaseClientWrite(
+          targetTable,
+          'upsert',
+          {
+            id,
+            ...dbPayload,
+            created_at: existingRecord?.created_at || nowIso,
+            created_via: existingRecord?.created_via || 'admvapp',
+          },
+          { onConflict: 'id' }
+        );
+        migratedData = resUp.data;
+        migErr = resUp.error;
+      }
+
+      if (migErr || !migratedData) {
+        return { success: false, error: migErr?.message || apiErrorMsg || 'Falha ao promover/migrar usuário.' };
       }
 
       try {
         if (sourceTable === 'clients') {
           await supabaseAdmin.from('user_security_answers').delete().eq('client_id', id);
           await supabaseAdmin.from('dependents').delete().eq('parent_client_id', id);
+          await supabaseAdmin.from('salon_clients').delete().eq('client_id', id);
           await supabaseAdmin.from('appointments').update({ client_id: null }).eq('client_id', id);
         } else if (sourceTable === 'professionals') {
           await supabaseAdmin.from('appointments').update({ professional_id: null }).eq('professional_id', id);
@@ -2914,8 +3161,8 @@ export async function updateUnifiedUserData(
       eqColumn: 'id',
       eqValue: id,
     });
-    if (error) {
-      return { success: false, error: apiErrorMsg || error.message };
+    if (error || !updatedData) {
+      return { success: false, error: error?.message || apiErrorMsg || 'Não foi possível salvar as alterações no banco.' };
     }
     return {
       success: true,
@@ -2933,8 +3180,9 @@ export async function deleteUnifiedUserData(
   kind: 'client' | 'professional' | 'salon_user' | 'admin' | 'dependent',
   id: string
 ): Promise<{ success: boolean; error?: string }> {
+  let apiErrorMsg = '';
   try {
-    const resp = await fetch(`/api/admin/users/${kind}/${id}`, {
+    const resp = await adminApiFetch(`/api/admin/users/${kind}/${id}`, {
       method: 'DELETE',
     });
     const text = await resp.text();
@@ -2943,14 +3191,17 @@ export async function deleteUnifiedUserData(
       if (resp.ok && json.success) {
         return { success: true };
       }
+      if (json.error) apiErrorMsg = json.error;
     }
-  } catch (err) {
+  } catch (err: any) {
+    apiErrorMsg = err?.message || '';
     console.warn('[deleteUnifiedUserData] Falha rota Express:', err);
   }
 
   try {
     if (kind === 'dependent') {
-      await supabase.from('dependents').delete().eq('id', id);
+      const { error } = await supabase.from('dependents').delete().eq('id', id);
+      if (error) return { success: false, error: apiErrorMsg || error.message };
       return { success: true };
     }
     let table = 'clients';
@@ -2958,10 +3209,12 @@ export async function deleteUnifiedUserData(
     else if (kind === 'salon_user') table = 'salon_members';
     else if (kind === 'admin') table = 'system_admins';
 
-    await supabase.from(table).delete().eq('id', id);
+    const cleanId = kind === 'salon_user' ? id.replace(/^su-/, '') : id;
+    const { error } = await supabase.from(table).delete().eq('id', cleanId);
+    if (error) return { success: false, error: apiErrorMsg || error.message };
     return { success: true };
-  } catch {
-    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: apiErrorMsg || err?.message || 'Erro ao excluir usuário.' };
   }
 }
 
@@ -2970,8 +3223,9 @@ export async function batchDeleteUnifiedUsers(
 ): Promise<{ success: boolean; count: number; error?: string }> {
   if (!items || items.length === 0) return { success: true, count: 0 };
 
+  let apiErrorMsg = '';
   try {
-    const resp = await fetch('/api/admin/users/batch-delete', {
+    const resp = await adminApiFetch('/api/admin/users/batch-delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items }),
@@ -2982,8 +3236,10 @@ export async function batchDeleteUnifiedUsers(
       if (resp.ok && json.success) {
         return { success: true, count: json.count || items.length };
       }
+      if (json.error) apiErrorMsg = json.error;
     }
-  } catch (err) {
+  } catch (err: any) {
+    apiErrorMsg = err?.message || '';
     console.warn('[batchDeleteUnifiedUsers] Falha rota Express batch, fallback direto:', err);
   }
 
@@ -2991,28 +3247,37 @@ export async function batchDeleteUnifiedUsers(
     const clientIds = items.filter((it) => it.kind === 'client').map((it) => it.id);
     const depIds = items.filter((it) => it.kind === 'dependent').map((it) => it.id);
     const profIds = items.filter((it) => it.kind === 'professional').map((it) => it.id);
-    const salonMemberIds = items.filter((it) => it.kind === 'salon_user').map((it) => it.id);
+    const salonMemberIds = items.filter((it) => it.kind === 'salon_user').map((it) => it.id.replace(/^su-/, ''));
     const adminIds = items.filter((it) => it.kind === 'admin').map((it) => it.id);
+    const errors: string[] = [];
 
     if (clientIds.length > 0) {
-      await supabase.from('clients').delete().in('id', clientIds);
+      const { error } = await supabase.from('clients').delete().in('id', clientIds);
+      if (error) errors.push(error.message);
     }
     if (depIds.length > 0) {
-      await supabase.from('dependents').delete().in('id', depIds);
+      const { error } = await supabase.from('dependents').delete().in('id', depIds);
+      if (error) errors.push(error.message);
     }
     if (profIds.length > 0) {
-      await supabase.from('professionals').delete().in('id', profIds);
+      const { error } = await supabase.from('professionals').delete().in('id', profIds);
+      if (error) errors.push(error.message);
     }
     if (salonMemberIds.length > 0) {
-      await supabase.from('salon_members').delete().in('id', salonMemberIds);
+      const { error } = await supabase.from('salon_members').delete().in('id', salonMemberIds);
+      if (error) errors.push(error.message);
     }
     if (adminIds.length > 0) {
-      await supabase.from('system_admins').delete().in('id', adminIds);
+      const { error } = await supabase.from('system_admins').delete().in('id', adminIds);
+      if (error) errors.push(error.message);
     }
 
+    if (errors.length > 0) {
+      return { success: false, count: 0, error: apiErrorMsg || errors.join(' | ') };
+    }
     return { success: true, count: items.length };
-  } catch {
-    return { success: true, count: items.length };
+  } catch (err: any) {
+    return { success: false, count: 0, error: apiErrorMsg || err?.message || 'Erro ao excluir em lote.' };
   }
 }
 
@@ -3020,27 +3285,49 @@ export async function toggleUnifiedUserStatus(
   kind: 'client' | 'professional' | 'salon_user' | 'admin' | 'dependent',
   id: string,
   isActive: boolean
-): Promise<{ success: boolean }> {
+): Promise<{ success: boolean; error?: string }> {
+  let apiErrorMsg = '';
   try {
-    const resp = await fetch(`/api/admin/users/${kind}/${id}/status`, {
+    const resp = await adminApiFetch(`/api/admin/users/${kind}/${id}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_active: isActive }),
     });
-    if (resp.ok) return { success: true };
+    const json = await resp.json().catch(() => ({}));
+    if (resp.ok && json.success !== false) return { success: true };
+    if (json.error) apiErrorMsg = json.error;
   } catch {}
 
   try {
+    if (kind === 'dependent') {
+      const { data, error } = await supabase
+        .from('dependents')
+        .update({ is_unlinked: !isActive, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .select('id')
+        .maybeSingle();
+      if (error || !data) return { success: false, error: apiErrorMsg || error?.message || 'Sem permissão para alterar dependente.' };
+      return { success: true };
+    }
+
     let table = 'clients';
     if (kind === 'professional') table = 'professionals';
     else if (kind === 'salon_user') table = 'salon_members';
     else if (kind === 'admin') table = 'system_admins';
 
-    const updateData = { is_active: isActive };
-    await supabase.from(table).update(updateData).eq('id', id);
+    const cleanId = kind === 'salon_user' ? id.replace(/^su-/, '') : id;
+    const { data, error } = await supabase
+      .from(table)
+      .update({ is_active: isActive, updated_at: new Date().toISOString() })
+      .eq('id', cleanId)
+      .select('id')
+      .maybeSingle();
+    if (error || !data) {
+      return { success: false, error: apiErrorMsg || error?.message || 'Sem permissão RLS ou registro não encontrado.' };
+    }
     return { success: true };
-  } catch {
-    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: apiErrorMsg || err?.message || 'Erro ao alterar status.' };
   }
 }
 

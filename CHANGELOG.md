@@ -15,6 +15,72 @@ Este arquivo registra cronologicamente todas as modificações relevantes realiz
 
 ## 📜 Registros de Alterações
 
+### [2026-11-25] — 📌 Barra Lateral Minimizada por Padrão com Expansão no Hover e Fixação (`bol-190`)
+- **Tipo:** `[Feat / Refactor]`
+- **Motivo / Solicitação:**
+  - Solicitação via Focus Mode no `<aside>` da barra lateral (`AdminSidebar`): iniciar minimizada por padrão, expandir automaticamente ao passar o mouse e manter fixada expandida ao clicar no botão de expandir.
+- **Arquivos Impactados:**
+  - `/src/components/admin/AdminSidebar.tsx`
+  - `/CHANGELOG.md`
+- **Resumo Técnico:**
+  - Substituído estado único `isCollapsed` por `isPinnedExpanded` (padrão `false`, persistido em `vagou_admin_sidebar_pinned`) + `isHovered` (`onMouseEnter` / `onMouseLeave` no `<aside>`).
+  - Clicar no botão de expandir fixa a barra aberta (`isPinnedExpanded = true`); clicar novamente desafixa e recolhe imediatamente.
+  - Sem impacto em schema Supabase ou nos projetos irmãos (`mnvapp` / `pvapp`).
+
+---
+
+### [2026-11-25] — 🧹 Remoção de Elementos Selecionados no Cabeçalho e Tabela de Usuários (`bol-189`)
+- **Tipo:** `[Refactor]`
+- **Motivo / Solicitação:**
+  - Solicitação direta do usuário via seleção de elementos (Focus Mode) para remover 3 botões do cabeçalho (`vagouapp.com`, `Instalar App` e `Notificações Push`) e 2 rótulos secundários na tabela de Usuários (`Seg. OK` / `S/ Seg.` na coluna Tipo e rótulo de origem abaixo da data na coluna Criado em).
+- **Arquivos Impactados:**
+  - `/src/components/admin/AdminHeader.tsx`
+  - `/src/components/admin/AdminUsersManager.tsx`
+  - `/CHANGELOG.md`
+- **Resumo Técnico:**
+  - Removidos do `AdminHeader`: botão gateway `vagouapp.com`, `<PWAInstallButton variant="header" />` e `<AdminPushToggle />` (junto aos seus imports não utilizados).
+  - Removidos da tabela em `AdminUsersManager`: badge de pergunta secreta (`Seg. OK` / `S/ Seg.`) na coluna `Tipo` e sublabel `{user.originLabel}` na coluna `Criado em` (junto ao import não utilizado `KeyRound`).
+  - Sem impacto em schema Supabase ou nos projetos irmãos (`mnvapp` / `pvapp`).
+
+---
+
+### [2026-11-24] — 🛡️ Auditoria & Correção Integral de CRUD vs Schema PostgreSQL v6.0 + RLS JWT (`bol-188`)
+- **Tipo:** `[Fix / Refactor]`
+- **Motivo / Solicitação:**
+  - Falha crítica de CRUD em produção ao promover usuário `clients` para Superadmin Master (`invalid input syntax for type integer: "Superadmin Master"`) e falhas silenciosas de escrita/exclusão/desativação quando executadas sob RLS sem `SUPABASE_SERVICE_ROLE_KEY`.
+- **Arquivos Impactados:**
+  - `/server.ts`
+  - `/src/services/supabaseApi.ts`
+  - `/src/services/categoriesService.ts`
+  - `/src/components/admin/AdminUsersManager.tsx`
+  - `/src/components/admin/AdminSalonDetailView.tsx`
+  - `/src/components/admin/AdminEditSalonModal.tsx`
+  - `/src/context/ThemeContext.tsx`
+  - `/CHANGELOG.md`
+- **Resumo Técnico:**
+  - **Propagação Universal de JWT sob RLS (`AsyncLocalStorage` + `adminApiFetch`):** Todas as rotas `/api/admin/*` e `/api/media/*` no Express agora executam automaticamente com o client Supabase autenticado pelo Bearer JWT do Superadmin logado (quando `SUPABASE_SERVICE_ROLE_KEY` não estiver definida), e 100% das chamadas no frontend (`supabaseApi`, `AdminSalonDetailView`, `AdminEditSalonModal`, `ThemeContext`, `categoriesService`) usam `adminApiFetch`.
+  - **Alinhamento Estrito ao DDL PostgreSQL v6.0:** Normalizadores canônicos adicionados no backend e frontend para `system_admins` (`role IN ('super_admin','admin','support')` e `access_level INTEGER` `100|70|40`), `professionals` (`full_name`, `access_level IN ('admin','manager','professional','receptionist')`), `salon_members` (`role IN ('owner','manager','professional','receptionist')`), `salons` (`whatsapp`, `fee_per_booking`, `cover_url`, `business_hours`, `status`, `billing_plan` + `salon_ui_settings`), `services` (`cover_image_url`), `dependents` (removida coluna inexistente `unlinked_at`) e `appointments` (`status` normalizado ao CHECK enum).
+  - **Promoção de Usuário para Superadmin (`clients` ➔ `system_admins`):** Corrigida escrita de `access_level` inteiro (`100`/`70`/`40`), preenchimento obrigatório de `password_hash: '__AUTH_MANAGED__'`, propagação de `user_id` (para `public.is_super_admin()` no RLS), sincronização de `profiles.role = 'super_admin'` e suporte a login via Supabase Auth para admins promovidos.
+  - **Fim de Falsos Positivos:** Removidos retornos silenciosos `{ success: true }` em exclusões, desativações, ações em lote e fallback efêmero em memória de registro de admin; falhas do banco agora retornam erro explícito e preservam integridade visual na UI.
+  - **Impacto na Tríade (`mnvapp` / `pvapp`):** Nenhuma alteração de schema SQL no Supabase; o `admvapp` foi integralmente alinhado ao contrato PostgreSQL v6.0 já implantado.
+
+---
+
+### [2026-11-24] — 🔧 Correção de Boot em Produção (`dist/server.cjs` — `ERR_INVALID_ARG_TYPE` & `PORT`) (`bol-187`)
+- **Tipo:** `[Fix]`
+- **Motivo / Solicitação:**
+  - Falha no deploy em produção (`node dist/server.cjs`) com `TypeError [ERR_INVALID_ARG_TYPE]` em `fileURLToPath(import.meta.url)` (pois o bundle CommonJS gerado pelo `esbuild` substitui `import.meta` por `{}`) e falha no readiness check.
+- **Arquivos Impactados:**
+  - `/server.ts`
+  - `/CHANGELOG.md`
+- **Resumo Técnico:**
+  - Removido `fileURLToPath(import.meta.url)` e substituído por `APP_ROOT = process.cwd()` compatível com dev (`tsx server.ts`) e produção CJS (`node dist/server.cjs`).
+  - Removido o import estático de topo de `vite` (`devDependency`), passando para `await import('vite')` sob demanda exclusivamente fora de produção.
+  - Detecção automática de modo produção quando executado como bundle `.cjs` compilado com `dist/index.html` presente, leitura de `Number(process.env.PORT) || 3000` e resolução segura de `sw.js`/`manifest.json` entre `dist/` e `public/`.
+  - Sem impacto em schema Supabase ou contratos inter-projetos (`mnvapp` / `pvapp`).
+
+---
+
 ### [2026-11-24] — 🚀 Substituição Completa do Formulário Único de Cadastro de Usuário v6.2 (`bol-186`)
 - **Tipo:** `[Feat / Refactor / Sync]`
 - **Motivo / Solicitação:**

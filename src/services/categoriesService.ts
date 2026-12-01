@@ -1,4 +1,5 @@
 import { supabaseAdmin } from './supabase';
+import { adminApiFetch } from './supabaseApi';
 
 export interface SalonCategory {
   id: string;
@@ -77,7 +78,7 @@ export async function fetchCategories(): Promise<SalonCategory[]> {
   } catch {}
 
   try {
-    const res = await fetch('/api/admin/categories');
+    const res = await adminApiFetch('/api/admin/categories');
     if (res.ok) {
       const data = await res.json();
       if (data.success && Array.isArray(data.categories) && data.categories.length > 0) {
@@ -115,7 +116,7 @@ export async function createCategory(cat: { name: string; slug?: string; icon?: 
   };
 
   try {
-    const res = await fetch('/api/admin/categories', {
+    const res = await adminApiFetch('/api/admin/categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cat),
@@ -138,7 +139,7 @@ export async function createCategory(cat: { name: string; slug?: string; icon?: 
 
 export async function deleteCategory(idOrSlug: string): Promise<{ success: boolean; error?: string }> {
   try {
-    await fetch(`/api/admin/categories/${idOrSlug}`, { method: 'DELETE' });
+    await adminApiFetch(`/api/admin/categories/${idOrSlug}`, { method: 'DELETE' });
   } catch {}
 
   const current = getStoredCategories().filter((c) => c.id !== idOrSlug && c.slug !== idOrSlug);

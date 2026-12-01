@@ -37,28 +37,34 @@ interface AdminSidebarProps {
   onSelectFormsTab?: (tab: FormsSubTabId) => void;
 }
 
-const SIDEBAR_COLLAPSED_KEY = 'vagou_admin_sidebar_collapsed';
+const SIDEBAR_PINNED_KEY = 'vagou_admin_sidebar_pinned';
 
 export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   currentScreen,
   onSelectScreen,
   onCloseMobile,
 }) => {
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+  const [isPinnedExpanded, setIsPinnedExpanded] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+      return localStorage.getItem(SIDEBAR_PINNED_KEY) === 'true';
     } catch {
       return false;
     }
   });
-
+  const [isHovered, setIsHovered] = useState<boolean>(false);
   const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState<boolean>(true);
 
-  const toggleCollapsed = () => {
-    setIsCollapsed((prev) => {
+  const isExpanded = isPinnedExpanded || isHovered;
+  const isCollapsed = !isExpanded;
+
+  const togglePinnedExpanded = () => {
+    setIsPinnedExpanded((prev) => {
       const next = !prev;
+      if (!next) {
+        setIsHovered(false);
+      }
       try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+        localStorage.setItem(SIDEBAR_PINNED_KEY, String(next));
       } catch {}
       return next;
     });
@@ -82,6 +88,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
 
   return (
     <aside
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       className={`admvapp-sidebar bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between h-full select-none shrink-0 z-30 transition-all duration-300 ease-in-out shadow-xs dark:shadow-none ${
         isCollapsed ? 'w-20' : 'w-[215px]'
       }`}
@@ -99,21 +107,27 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
               size={isCollapsed ? 'md' : 'xl'}
               variant={isCollapsed ? 'icon' : 'full'}
               className={isCollapsed ? '' : 'h-10 sm:h-11 w-auto max-w-[190px] object-contain'}
-              onClick={toggleCollapsed}
-              title={isCollapsed ? 'Expandir barra lateral' : 'Recolher para ícones'}
+              onClick={togglePinnedExpanded}
+              title={isPinnedExpanded ? 'Recolher para ícones' : 'Manter barra lateral expandida'}
             />
           </div>
 
           <div className="flex items-center gap-1">
             <button
-              onClick={toggleCollapsed}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-              title={isCollapsed ? 'Expandir barra lateral' : 'Recolher para ícones'}
+              type="button"
+              onClick={togglePinnedExpanded}
+              aria-pressed={isPinnedExpanded}
+              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                isPinnedExpanded
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25'
+                  : 'text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title={isPinnedExpanded ? 'Recolher barra lateral' : 'Manter barra lateral expandida'}
             >
-              {isCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4 text-emerald-500" />
+              {isPinnedExpanded ? (
+                <PanelLeftClose className="w-4 h-4 text-emerald-500" />
               ) : (
-                <PanelLeftClose className="w-4 h-4 text-slate-400 hover:text-slate-700 dark:hover:text-white" />
+                <PanelLeftOpen className="w-4 h-4 text-emerald-500" />
               )}
             </button>
 

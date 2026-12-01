@@ -14,7 +14,6 @@ import {
   X,
   RefreshCw,
   ShieldCheck,
-  KeyRound,
   Edit,
   Trash2,
   Phone,
@@ -354,6 +353,20 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   };
 
   const executeDeleteUser = async (kind: string, id: string, userName?: string) => {
+    setUserPendingDelete(null);
+
+    try {
+      const res = await deleteUnifiedUserData(kind as any, id);
+      if (!res.success) {
+        triggerFeedback(res.error || `Não foi possível excluir "${userName || id}" no banco de dados.`);
+        await loadAll();
+        return;
+      }
+    } catch (err: any) {
+      triggerFeedback(err?.message || `Erro ao excluir "${userName || id}".`);
+      await loadAll();
+      return;
+    }
 
     if (kind === 'client') {
       setClients((prev) => prev.filter((c) => c.id !== id));
@@ -377,18 +390,8 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
       setIsGeneralModalOpen(false);
       setSelectedUserForModal(null);
     }
-    setUserPendingDelete(null);
 
     triggerFeedback(`Usuário "${userName || id}" excluído com sucesso.`);
-
-    try {
-      const res = await deleteUnifiedUserData(kind as any, id);
-      if (!res.success && res.error) {
-        console.warn('[handleDeleteUser] Aviso do backend:', res.error);
-      }
-    } catch (err) {
-      console.warn('[handleDeleteUser] Erro ao persistir exclusão:', err);
-    }
   };
 
   const handleDeleteUser = async (kind: string, id: string, userName?: string, skipConfirm = false) => {
@@ -400,7 +403,12 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
   };
 
   const handleToggleGenericStatus = async (kind: string, id: string, nextStatus: boolean) => {
-    await toggleUnifiedUserStatus(kind as any, id, nextStatus);
+    const res = await toggleUnifiedUserStatus(kind as any, id, nextStatus);
+    if (!res.success) {
+      triggerFeedback(res.error || 'Não foi possível alterar o status no banco de dados.');
+      await loadAll();
+      return;
+    }
 
     if (kind === 'admin') {
       setAdmins((prev) =>
@@ -1267,23 +1275,6 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                             <span className={`inline-flex items-center text-[11px] font-bold whitespace-nowrap ${user.roleBadgeClass}`}>
                               {user.roleLabel}
                             </span>
-                            {user.kind === 'client' && (
-                              <span
-                                title={
-                                  user.hasSecurityQuestion
-                                    ? 'Pergunta secreta configurada'
-                                    : 'Pergunta secreta não configurada'
-                                }
-                                className={`inline-flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap ${
-                                  user.hasSecurityQuestion
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : 'text-slate-400 dark:text-slate-500'
-                                }`}
-                              >
-                                <KeyRound className={`w-3 h-3 ${user.hasSecurityQuestion ? 'text-emerald-500' : 'text-slate-400'}`} />
-                                <span>{user.hasSecurityQuestion ? 'Seg. OK' : 'S/ Seg.'}</span>
-                              </span>
-                            )}
                           </div>
                         </td>
 
@@ -1328,9 +1319,6 @@ export const AdminUsersManager: React.FC<AdminUsersManagerProps> = ({
                                 <Clock className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                                 <span className="text-emerald-700 dark:text-emerald-400">{createdParts.timeShort}</span>
                               </div>
-                              <span className="text-[9px] font-medium text-slate-500 dark:text-slate-400 block">
-                                {user.originLabel}
-                              </span>
                             </div>
                           ) : (
                             <span className="font-mono text-[11px] text-slate-400">—</span>
